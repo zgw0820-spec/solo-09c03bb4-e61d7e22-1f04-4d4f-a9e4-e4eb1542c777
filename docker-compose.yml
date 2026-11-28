@@ -1,0 +1,40 @@
+# NFSv3 单文件写回演练：编排 API + 存储替身
+#
+#   api      —— FastAPI 编排服务（渲染节点侧：WRITE/COMMIT、验证器比对、补写）
+#   storage  —— NFSv3 存储替身（UNSTABLE overlay + COMMIT 刷盘；
+#               重启换验证器并丢掉未刷盘内容，已落盘文件保存在命名卷）
+services:
+  storage:
+    build: .
+    command: uvicorn app.storage_server:app --host 0.0.0.0 --port 8081
+    environment:
+      STORAGE_DIR: /data/stable
+    volumes:
+      - stable-data:/data/stable
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8081/health')"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  api:
+    build: .
+    command: uvicorn app.coordinator:app --host 0.0.0.0 --port 8080
+    environment:
+      STORAGE_URL: http://storage:8081
+      MAX_COMMIT_ROUNDS: "2"
+    ports:
+      - "8080:8080"
+    depends_on:
+      storage:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+volumes:
+  stable-data:
